@@ -2,6 +2,11 @@ name: Build Game
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g., v1.0.0)"
+        required: true
+        type: string
 
 jobs:
   build-windows-arm64:
@@ -9,11 +14,12 @@ jobs:
     steps:
     - uses: actions/checkout@v4
       with:
-        repository: 'divVerent/aaaaxy'
+        repository: divVerent/aaaaxy
+        ref: ${{ github.event.inputs.tag }}
         submodules: true
 
     - name: Install Dependencies
-      run: 'sudo apt-get update && sudo apt-get -y install libasound2-dev libgl-dev libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev libxxf86vm-dev libpng-dev libjpeg-dev libtiff-dev imagemagick'
+      run: sudo apt-get update && sudo apt-get -y install libasound2-dev libgl-dev libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev libxxf86vm-dev libpng-dev libjpeg-dev libtiff-dev imagemagick
 
     - name: Set up Go
       uses: actions/setup-go@v5
@@ -21,17 +27,26 @@ jobs:
         go-version: '1.22'
 
     - name: Build
-      run: 'make'
+      run: make
       env:
         AAAAXY_BUILD_USE_VERSION_FILE: true
         GOARCH: arm64
         GOOS: windows
 
-    - name: Archive Binary
-      uses: actions/upload-artifact@v4
+    - name: Package Release Files
+      run: |
+        mkdir release
+        cp aaaaxy.exe release/
+        cp -r assets release/
+        cp -r third_party release/
+        cd release && zip -r ../aaaaxy-windows-arm64-${{ github.event.inputs.tag }}.zip .
+
+    - name: Create Release
+      uses: softprops/action-gh-release@v2
       with:
-        name: aaaaxy-debug-windows-arm64
-        path: |
-          aaaaxy.exe
-          assets
-          third_party
+        tag_name: ${{ github.event.inputs.tag }}
+        name: "Release ${{ github.event.inputs.tag }}"
+        files: |
+          aaaaxy-windows-arm64-${{ github.event.inputs.tag }}.zip
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
