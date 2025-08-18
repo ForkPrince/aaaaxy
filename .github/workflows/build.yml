@@ -49,4 +49,4 @@ jobs:
         files: |
           aaaaxy-windows-arm64-${{ github.event.inputs.tag }}.zip
       env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        GITHUB_TOKEN: ${{ secrets.TOKEN }}
