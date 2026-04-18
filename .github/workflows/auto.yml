@@ -1,0 +1,110 @@
+name: (Auto) Build Game
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: write
+
+jobs:
+  check-releases:
+    runs-on: ubuntu-latest
+    outputs:
+      tags: ${{ steps.find-new.outputs.tags }}
+    steps:
+      - name: Get aaaaxy releases
+        id: get-upstream
+        run: |
+          curl -s "https://api.github.com/repos/divVerent/aaaaxy/releases?per_page=20" \
+            -H "Authorization: Bearer ${{ secrets.TOKEN }}" \
+            > upstream_releases.json
+          echo "Upstream releases:"
+          jq -r '.[].tag_name' upstream_releases.json
+
+      - name: Get our existing releases
+        id: get-ours
+        run: |
+          curl -s "https://api.github.com/repos/${{ github.repository }}/releases?per_page=100" \
+            -H "Authorization: Bearer ${{ secrets.TOKEN }}" \
+            > our_releases.json
+          echo "Our releases:"
+          jq -r '.[].tag_name' our_releases.json
+
+      - name: Find tags we haven't built yet
+        id: find-new
+        run: |
+          UPSTREAM=$(jq -r '.[].tag_name' upstream_releases.json)
+          OURS=$(jq -r '.[].tag_name' our_releases.json)
+
+          NEW_TAGS=()
+          for tag in $UPSTREAM; do
+            if ! echo "$OURS" | grep -qx "$tag"; then
+              NEW_TAGS+=("$tag")
+            fi
+          done
+
+          if [ ${#NEW_TAGS[@]} -eq 0 ]; then
+            echo "No new releases to build."
+            echo "tags=[]" >> $GITHUB_OUTPUT
+          else
+            echo "New tags to build: ${NEW_TAGS[*]}"
+            JSON=$(printf '%s\n' "${NEW_TAGS[@]}" | jq -R . | jq -sc .)
+            echo "tags=$JSON" >> $GITHUB_OUTPUT
+          fi
+
+  build-windows-arm64:
+    needs: check-releases
+    if: |
+      needs.check-releases.outputs.tags != '[]' &&
+      needs.check-releases.outputs.tags != ''
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJson(needs.check-releases.outputs.tags) }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: divVerent/aaaaxy
+          ref: ${{ matrix.tag }}
+          submodules: true
+
+      - name: Install Dependencies
+        run: |
+          sudo apt update && sudo apt -y install \
+            libasound2-dev libgl-dev libxcursor-dev libxi-dev \
+            libxinerama-dev libxrandr-dev libxxf86vm-dev \
+            libpng-dev libjpeg-dev libtiff-dev \
+            imagemagick strip-nondeterminism
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - name: Build
+        run: make
+        env:
+          AAAAXY_BUILD_USE_VERSION_FILE: true
+          GOARCH: arm64
+          GOOS: windows
+
+      - name: Package Release Files
+        run: |
+          mkdir release
+          cp aaaaxy.exe release/
+          cp -r assets release/
+          cp -r third_party release/
+          cd release && zip -r ../aaaaxy-windows-arm64-${{ matrix.tag }}.zip .
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ matrix.tag }}
+          name: "Release ${{ matrix.tag }}"
+          files: |
+            aaaaxy-windows-arm64-${{ matrix.tag }}.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.TOKEN }}
